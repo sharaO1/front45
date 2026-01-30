@@ -49,7 +49,7 @@ import { useToast } from "@/hooks/use-toast";
 import { categoryNameToId, categoryIdToName } from "@/lib/categories";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import DetailCard from "@/components/DetailCard";
-import { useMemo, useEffect } from "react";
+import { useMemo, useEffect, useRef } from "react";
 import { useAuthStore } from "@/stores/authStore";
 import { API_BASE } from "@/lib/api";
 import { useTranslation } from "react-i18next";
@@ -605,6 +605,8 @@ export default function Warehouse() {
 
   const [supplierInput, setSupplierInput] = useState<string>("");
   const [editSupplierInput, setEditSupplierInput] = useState<string>("");
+  const [skuBuffer, setSkuBuffer] = useState<string>("");
+  const skuTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { toast } = useToast();
   const accessToken = useAuthStore((s) => s.accessToken);
   const authUser = useAuthStore((s) => s.user);
@@ -1354,6 +1356,88 @@ export default function Warehouse() {
     const latest = products.find((p) => p.id === selectedProduct.id);
     if (latest && latest !== selectedProduct) setSelectedProduct(latest);
   }, [products, selectedProduct?.id]);
+
+  // SKU scanning - only in Warehouse page
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const activeElement = document.activeElement as HTMLElement;
+      const isInputField = activeElement?.tagName === "INPUT" || activeElement?.tagName === "TEXTAREA";
+
+      // Handle Enter key - if buffer has content, search for product
+      if (event.key === "Enter" && skuBuffer.trim().length > 0 && !isInputField) {
+        event.preventDefault();
+        const sku = skuBuffer.trim();
+        const foundProduct = products.find(p => p.sku.toLowerCase() === sku.toLowerCase());
+        if (foundProduct) {
+          setSelectedProduct(foundProduct);
+          setIsViewDialogOpen(true);
+          toast({
+            title: t("common.success"),
+            description: `${t("warehouse.product")} "${foundProduct.name}" ${t("common.found")}`,
+          });
+        } else {
+          toast({
+            title: t("common.error"),
+            description: `${t("warehouse.product")} ${t("common.with")} SKU "${sku}" ${t("common.not_found")}`,
+            variant: "destructive",
+          });
+        }
+        setSkuBuffer("");
+        if (skuTimeoutRef.current) {
+          clearTimeout(skuTimeoutRef.current);
+        }
+        return;
+      }
+
+      // Don't intercept keyboard if typing in input field
+      if (isInputField) {
+        return;
+      }
+
+      // Accumulate characters for SKU scanning (numbers, letters, hyphens)
+      const char = event.key;
+      if (char.length === 1 && /[a-zA-Z0-9\-]/i.test(char)) {
+        event.preventDefault();
+        const newBuffer = skuBuffer + char;
+        setSkuBuffer(newBuffer);
+
+        if (skuTimeoutRef.current) {
+          clearTimeout(skuTimeoutRef.current);
+        }
+
+        // Auto-search after 1.5 seconds of inactivity
+        skuTimeoutRef.current = setTimeout(() => {
+          const sku = newBuffer.trim();
+          if (sku.length > 0) {
+            const foundProduct = products.find(p => p.sku.toLowerCase() === sku.toLowerCase());
+            if (foundProduct) {
+              setSelectedProduct(foundProduct);
+              setIsViewDialogOpen(true);
+              toast({
+                title: t("common.success"),
+                description: `${t("warehouse.product")} "${foundProduct.name}" ${t("common.found")}`,
+              });
+            } else {
+              toast({
+                title: t("common.error"),
+                description: `${t("warehouse.product")} ${t("common.with")} SKU "${sku}" ${t("common.not_found")}`,
+                variant: "destructive",
+              });
+            }
+            setSkuBuffer("");
+          }
+        }, 1500);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      if (skuTimeoutRef.current) {
+        clearTimeout(skuTimeoutRef.current);
+      }
+    };
+  }, [products, skuBuffer, toast, t]);
 
   const filteredProducts = products.filter((product) => {
     const matchesSearch =
